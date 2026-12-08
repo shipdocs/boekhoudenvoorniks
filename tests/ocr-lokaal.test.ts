@@ -831,8 +831,12 @@ describe('ingebouwde tekstherkenning: de server stopt met de app', () => {
     }
     await new Promise<void>((resolve) => kind.once('exit', () => resolve()));
     expect(await processInfo(kind.pid!)).toBe('weg');
-    // een proces van een andere gebruiker (proces 1, als de tests niet als beheerder draaien): niets vast te stellen, dus nooit stoppen
-    if (process.getuid?.() !== 0) expect(await processInfo(1)).toBeNull();
+    // een proces van een andere gebruiker (proces 1, als de tests niet als beheerder draaien): niets vast te stellen, dus nooit stoppen.
+    // In een container kan proces 1 óók van dezelfde gebruiker zijn en volledig leesbaar zijn; dat is dan geen andere gebruiker.
+    if (process.getuid?.() !== 0) {
+      const init = await processInfo(1);
+      if (init !== null && init !== 'weg' && !init.sameUser) expect(init).toBeNull();
+    }
   });
 
   it.runIf(process.platform === 'linux')('met een echt proces: de start legt het begin van de server en van het eigen programma vast', async () => {

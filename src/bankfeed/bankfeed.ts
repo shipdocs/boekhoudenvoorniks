@@ -708,6 +708,36 @@ export class BankFeedService {
   // ---------- ophaalronde (#253) ----------
 
   /**
+   * De koppelingen die een ronde ophaalt: actief én aan een bankrekening gekoppeld (#246/#253).
+   * Een link met `bankAccountId: null` blijft `niet-gebruiken` en wordt nooit geactiveerd. Eén
+   * plek, zodat de voorafcontrole van de achtergrondtaak en de ronde zelf niet uit elkaar lopen.
+   */
+  private rowsToFetch(accountId?: number): FeedRow[] {
+    return (this.db
+      .prepare('SELECT * FROM bank_feed_accounts WHERE provider = \'ponto\' ORDER BY id')
+      .all() as FeedRow[])
+      .filter((row) => accountId === undefined || row.id === accountId)
+      .filter((row) => row.status === 'actief' && row.bank_account_id !== null);
+  }
+
+  /**
+   * Wat moet de achtergrondtaak met de bankfeed? Doet geen netwerkaanroep.
+   *
+   * - `niets`: de feed is geblokkeerd (demo, alleen-lezen, kantoorkopie) of er is geen actieve
+   *   koppeling met een bankrekening. Er valt niets op te halen en dat is geen fout: stil
+   *   overslaan in plaats van een ronde starten die meteen afbreekt.
+   * - `inloggegevens-onleesbaar`: er is wél een koppeling, maar de inloggegevens staan er niet
+   *   of zijn niet te ontsleutelen (bijvoorbeeld een onbereikbare sleutelopslag). Dan blijven
+   *   betalingen liggen en hoort er een melding; stil overslaan zou dat verbergen.
+   * - `ophalen`: er is werk en er zijn werkende inloggegevens.
+   */
+  backgroundWork(): 'niets' | 'ophalen' | 'inloggegevens-onleesbaar' {
+    if (this.blocked() !== null) return 'niets';
+    if (this.rowsToFetch().length === 0) return 'niets';
+    return this.readCredentials() === null ? 'inloggegevens-onleesbaar' : 'ophalen';
+  }
+
+  /**
    * Eén volledige ophaalronde over alle actief gekoppelde rekeningen, in de service-brede
    * lock. Twee overlappende gewone aanroepen delen aantoonbaar dezelfde in-flight
    * uitvoering: er draaien nooit twee netwerk-/importrondes tegelijk. Een optioneel
@@ -751,13 +781,7 @@ export class BankFeedService {
     const creds = this.readCredentials();
     if (creds === null) throw new ValidationError('Er staan nog geen werkende inloggegevens in de veilige opslag; test eerst de verbinding.');
     const summary: RoundSummary = { accounts: [], skipped: [], failed: [], importedAny: false };
-    // uitsluitend actieve koppelingen mét bankrekening worden opgehaald (#246/#253):
-    // een link met `bankAccountId: null` blijft `niet-gebruiken` en wordt nooit geactiveerd
-    const rows = (this.db
-      .prepare('SELECT * FROM bank_feed_accounts WHERE provider = \'ponto\' ORDER BY id')
-      .all() as FeedRow[])
-      .filter((row) => accountId === undefined || row.id === accountId)
-      .filter((row) => row.status === 'actief' && row.bank_account_id !== null);
+    const rows = this.rowsToFetch(accountId);
     if (rows.length === 0) return summary; // niets te halen: ook geen netwerkaanroep
     const client = this.makeClient(creds);
     // éénmaal aan het begin van de ronde de actuele accountlijst; lukt dat niet, dan

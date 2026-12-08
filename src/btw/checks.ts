@@ -369,6 +369,9 @@ export function runVatChecks(
   const previousConsumers = consumerTurnover(`${previousYear}-01-01`, `${previousYear}-12-31`);
   if (euConsumers > 0) {
     const above = euConsumers > EU_B2C_THRESHOLD || previousConsumers > EU_B2C_THRESHOLD;
+    const ossChoice = end >= '2027-01-01' && !above
+      ? ' Gebruik je voor deze verkopen de Unieregeling (OSS), dan geldt je keuze voor btw van het land van de klant minstens twee kalenderjaren en zolang je die regeling gebruikt.'
+      : '';
     found.push({
       key: above ? 'oss-drempel' : 'eu-particulier',
       blocking: false,
@@ -377,7 +380,7 @@ export function runVatChecks(
         above
           ? `Stuur je spullen op of lever je digitale diensten, dan reken je boven ${formatEuro(EU_B2C_THRESHOLD)} in het lopende of vorige kalenderjaar de btw van het land van de klant (via de "OSS-regeling").`
           : `Voor spullen die je opstuurt en digitale diensten mag dat tot ${formatEuro(EU_B2C_THRESHOLD)} in zowel het lopende als het vorige kalenderjaar.`
-      } Klanten in Noord-Ierland tellen voor spullen mee in dezelfde grens (daar gaat het dan om Britse btw, ook via de OSS-regeling). Voor andere diensten hangt het af van wat je doet: werk aan een huis of gebouw in dat land is bijvoorbeeld altijd belast in dat land. Dat regelt de app niet: laat je boekhouder controleren welke btw geldt.`,
+      }${ossChoice} Klanten in Noord-Ierland tellen voor spullen mee in dezelfde grens (daar gaat het dan om Britse btw, ook via de OSS-regeling). Voor andere diensten hangt het af van wat je doet: werk aan een huis of gebouw in dat land is bijvoorbeeld altijd belast in dat land. Dat regelt de app niet: laat je boekhouder controleren welke btw geldt.`,
       count: 1,
       fingerprint: `${year}:${above ? 'boven' : 'onder'}`,
       screen: 'belasting',

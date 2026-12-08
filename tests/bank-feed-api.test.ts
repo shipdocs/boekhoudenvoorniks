@@ -568,15 +568,98 @@ describe('regressies onafhankelijke review', () => {
 
   it.each([new Error(`${CREDS.clientId} ${CREDS.clientSecret} 203.0.113.7 raw-provider`),
     { token: 'raw-provider', secret: CREDS.clientSecret }])('logt geen inhoud van onverwachte achtergrondfouten', async error => {
+    await linkAccount(h);
     const sync = vi.spyOn(h.s.integrations, 'syncAllEnabled').mockResolvedValue({});
     vi.spyOn(h.s.bankFeed, 'round').mockRejectedValue(error);
     const log = vi.fn();
     await runBackgroundFeeds(h.s, vi.fn(), log);
     expect(sync).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledTimes(1);
-    const serialized = JSON.stringify(log.mock.calls);
+    // vaste tekst, geen foutobject: JSON.stringify(new Error(...)) laat message en stack weg,
+    // dus een dump alleen zou een doorgegeven Error niet betrappen
+    expect(log).toHaveBeenCalledWith('Bankfeed ophalen mislukt', 'De bankfeedronde kon niet worden uitgevoerd.');
+    const serialized = JSON.stringify(log.mock.calls) + log.mock.calls.map(c => c.map(String).join(' ')).join(' ');
     for (const secret of [CREDS.clientId, CREDS.clientSecret, '203.0.113.7', 'raw-provider']) {
       expect(serialized).not.toContain(secret);
     }
+  });
+
+  it('zonder koppeling: geen ronde, geen netwerk en geen foutregel in het log', async () => {
+    vi.spyOn(h.s.integrations, 'syncAllEnabled').mockResolvedValue({});
+    const round = vi.spyOn(h.s.bankFeed, 'round');
+    const log = vi.fn();
+    await runBackgroundFeeds(h.s, vi.fn(), log);
+    expect(h.s.bankFeed.backgroundWork()).toBe('niets');
+    expect(round).not.toHaveBeenCalled();
+    expect(h.clientCalls).toBe(0);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('een koppeling die niet gebruikt wordt telt niet als werk', async () => {
+    await linkAccount(h);
+    h.s.db.prepare("UPDATE bank_feed_accounts SET status = 'niet-gebruiken'").run();
+    vi.spyOn(h.s.integrations, 'syncAllEnabled').mockResolvedValue({});
+    const round = vi.spyOn(h.s.bankFeed, 'round');
+    const log = vi.fn();
+    await runBackgroundFeeds(h.s, vi.fn(), log);
+    expect(h.s.bankFeed.backgroundWork()).toBe('niets');
+    expect(round).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('een actieve koppeling zonder bankrekening telt niet als werk', async () => {
+    await linkAccount(h);
+    h.s.db.prepare("UPDATE bank_feed_accounts SET bank_account_id = NULL").run();
+    const round = vi.spyOn(h.s.bankFeed, 'round');
+    const log = vi.fn();
+    vi.spyOn(h.s.integrations, 'syncAllEnabled').mockResolvedValue({});
+    await runBackgroundFeeds(h.s, vi.fn(), log);
+    expect(h.s.bankFeed.backgroundWork()).toBe('niets');
+    expect(round).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('wel een koppeling maar een onleesbaar geheim: geen stilte, wel een melding zonder oorzaak', async () => {
+    await linkAccount(h);
+    h.secrets.delete(BANK_FEED_SECRET_KEYS.clientSecret);
+    vi.spyOn(h.s.integrations, 'syncAllEnabled').mockResolvedValue({});
+    const round = vi.spyOn(h.s.bankFeed, 'round');
+    const log = vi.fn();
+    await runBackgroundFeeds(h.s, vi.fn(), log);
+    expect(h.s.bankFeed.backgroundWork()).toBe('inloggegevens-onleesbaar');
+    expect(round).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith('Bankfeed ophalen mislukt', 'De inloggegevens voor de bankfeed zijn niet leesbaar.');
+    expect(h.clientCalls).toBe(0);
+    const serialized = log.mock.calls.map(c => c.map(String).join(' ')).join(' ');
+    for (const secret of [CREDS.clientId, CREDS.clientSecret]) expect(serialized).not.toContain(secret);
+  });
+
+  it('met een actieve koppeling draait de ronde wel', async () => {
+    await linkAccount(h);
+    vi.spyOn(h.s.integrations, 'syncAllEnabled').mockResolvedValue({});
+    const round = vi.spyOn(h.s.bankFeed, 'round');
+    const log = vi.fn();
+    await runBackgroundFeeds(h.s, vi.fn(), log);
+    expect(h.s.bankFeed.backgroundWork()).toBe('ophalen');
+    expect(round).toHaveBeenCalledTimes(1);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('een fout in de voorafcontrole blijft binnen dezelfde afscherming: één vaste regel, geen afwijzing', async () => {
+    vi.spyOn(h.s.integrations, 'syncAllEnabled').mockResolvedValue({});
+    vi.spyOn(h.s.bankFeed, 'backgroundWork').mockImplementation(() => {
+      throw new Error(`${CREDS.clientSecret} sleutelopslag onbereikbaar`);
+    });
+    const log = vi.fn();
+    await expect(runBackgroundFeeds(h.s, vi.fn(), log)).resolves.toBeUndefined();
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith('Bankfeed ophalen mislukt', 'De bankfeedronde kon niet worden uitgevoerd.');
+    const serialized = log.mock.calls.map(c => c.map(String).join(' ')).join(' ');
+    expect(serialized).not.toContain(CREDS.clientSecret);
+  });
+
+  it('"Nu ophalen" blijft zonder koppeling een duidelijke melding geven', async () => {
+    await expect(h.api.bankfeed.ophalen()).rejects.toThrow(/inloggegevens/);
   });
 });

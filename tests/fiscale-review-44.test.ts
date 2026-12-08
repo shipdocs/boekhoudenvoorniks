@@ -180,6 +180,22 @@ describe('fiscale review #44: ICP en XBRL', () => {
     expect(s.vat.checks('2026-Q3').find((c) => c.key === 'oss-drempel')!.detail).toContain('vorige kalenderjaar');
   });
 
+  it('de OSS-controle noemt vanaf 2027 de keuze via de Unieregeling tot en met de omzetgrens', () => {
+    const { s } = setup();
+    const de = s.relations.create({ name: 'Particulier', country: 'DE', address: 'Straat 1', postcode: '12345', city: 'Berlijn' });
+    const invoice = (date: string, amount: number) => s.invoices.finalize(s.invoices.createDraft({
+      relationId: de.id, invoiceDate: date,
+      lines: [{ description: 'Verkoop', quantity: 1, unitPrice: amount, vatCode: 'hoog' }],
+    }).id);
+    invoice('2026-12-31', 10000);
+    invoice('2027-01-01', 1000000);
+    const check = (period: string, key: string) => s.vat.checks(period).find((c) => c.key === key)!.detail;
+    expect(check('2026-Q4', 'eu-particulier')).not.toContain('minstens twee kalenderjaren');
+    expect(check('2027-Q1', 'eu-particulier')).toContain('minstens twee kalenderjaren en zolang je die regeling gebruikt');
+    invoice('2027-01-02', 1);
+    expect(check('2027-Q1', 'oss-drempel')).not.toContain('minstens twee kalenderjaren');
+  });
+
   it('XBRL gebruikt het aparte OB-nummer en een concrete jaartaxonomie; ontbrekende gegevens worden geweigerd', () => {
     const { s } = setup();
     const company = { ...s.settings.get().company, vatNumber: 'NL999999999B01', omzetbelastingNumber: '123456789B02' };
@@ -191,5 +207,19 @@ describe('fiscale review #44: ICP en XBRL', () => {
     for (const name of ['SuppliesToCountriesOutsideTheEC', 'SuppliesToCountriesWithinTheEC', 'TurnoverFromTaxedSuppliesFromCountriesOutsideTheEC', 'TurnoverFromTaxedSuppliesFromCountriesWithinTheEC']) expect(xml).toContain(`<bd-i:${name} `);
     expect(() => buildVatXbrl(report, { ...company, omzetbelastingNumber: '' })).toThrow(/omzetbelastingnummer/);
     expect(() => buildVatXbrl(s.vat.calculate('2025-Q3'), company)).toThrow(/alleen.*2026/);
+  });
+
+  it('XBRL gebruikt NT21 en behoudt rubrieken en periode voor een aangifte in 2027', () => {
+    const { s } = setup();
+    const company = { ...s.settings.get().company, omzetbelastingNumber: '123456789B02' };
+    const report = s.vat.calculate('2027-Q1');
+    const xml = buildVatXbrl(report, company);
+    expect(xml).toContain('xlink:href="http://www.nltaxonomie.nl/nt21/bd/20261209/entrypoints/bd-rpt-ob-aangifte-2027.xsd"');
+    expect(xml).toContain('xmlns:bd-i="http://www.nltaxonomie.nl/nt21/bd/20261209/dictionary/bd-data"');
+    expect(xml).toContain('<xbrli:startDate>2027-01-01</xbrli:startDate><xbrli:endDate>2027-03-31</xbrli:endDate>');
+    expect(xml).toContain('<bd-i:ValueAddedTaxOwedToBePaidBack contextRef="Msg" unitRef="EUR" decimals="INF">0</bd-i:ValueAddedTaxOwedToBePaidBack>');
+    expect(xml).toContain('NIET INDIENEN zonder validatie');
+    expect(() => buildVatXbrl(s.vat.calculate('2028-Q1'), company)).toThrow(/alleen.*2027/);
+    expect(() => buildVatXbrl({ ...report, period: { ...report.period, start: '2026-12-01' } }, company)).toThrow(/aangiftetijdvakken/);
   });
 });

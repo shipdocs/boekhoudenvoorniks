@@ -2,6 +2,14 @@
 
 ## Nog niet uitgebracht
 
+## 1.12.0 — Btw klaar voor 2027
+
+De XBRL-testexport kiest nu zelf de taxonomie van het aangiftejaar, dus ook voor je btw-aangifte over 2027. De btw-controle licht vanaf dat jaar bovendien de OSS-keuze toe, zodat je die niet per ongeluk jaarlijks opnieuw bevestigt.
+
+### Verbeterd
+- **De XBRL-testexport ondersteunt nu ook btw-aangiften over 2027.** De app kiest automatisch de taxonomie van het aangiftejaar. Het bestand is bedoeld om mee te testen en moet vóór indiening worden gevalideerd.
+- **De btw-controle licht vanaf 2027 de OSS-keuze toe.** Verkoop je onder de omzetgrens aan particulieren in andere EU-landen en gebruik je de Unieregeling, dan geldt die keuze minstens twee kalenderjaren en zolang je de regeling gebruikt.
+
 ## 1.11.1 — De bon wacht op je bank
 
 De betaling van een bon komt meestal een dag later van je bank binnen. Een bon van vandaag wacht daarom even op Vandaag, zodat je bon en betaling samen ziet en één vraag beantwoordt.
